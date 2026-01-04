@@ -99,14 +99,18 @@ namespace BeefConstruct
     }
     public record MemberFunction : Function
     {
+        public bool IsMutable;
         public MemberFunction(string name, BType returnType) : base(name, returnType)
         {
         }
 
         public override StringBuilder Write(StringBuilder sb)
         {
-            foreach (IParameter argument in WriteAttributes(sb).Indent().Write(Access).Next().Write(ReturnType).Next().Write(Name).Write(GenericArguments).OverArguments(Parameters))
+            foreach (IParameter argument in WriteAttributes(sb).Indent().Write(Access).Write(ReturnType).Next().Write(Name).Write(GenericArguments).OverArguments(Parameters))
                 argument.Write(sb);
+
+            if (IsMutable)
+                sb.Next().Write("mut");
 
             return sb.WriteConstraints(GenericArguments).Write(CodeScope);
         }
@@ -163,7 +167,7 @@ namespace BeefConstruct
 
         StringBuilder IField.Write(StringBuilder sb)
         {
-            sb.Write(Attributes).Indent().Write(Access).Write(IsStatic ? "static " : "").Write(Type).Next().Write(Name);
+            WriteAttributes(sb).Indent().Write(Access).Write(IsStatic ? "static " : "").Write(Type).Next().Write(Name);
             if (InitialValue is not null)
                 sb.Write(" = ").Write(InitialValue);
             if (Destructor is not null)

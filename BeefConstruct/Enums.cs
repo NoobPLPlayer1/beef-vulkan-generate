@@ -19,7 +19,7 @@ namespace BeefConstruct
 
         public BType GetBeefType() => new(Name, Context);
         StringBuilder IContext.Write(StringBuilder sb) => sb.Write(Context).Dot().Write(Name);
-        public StringBuilder Write(StringBuilder sb) => sb.Write(Attributes).Indent().Write("enum").Next().Write(Name).Write(" : ").Write(Type).Open().Write(Fields).Close();
+        public StringBuilder Write(StringBuilder sb) => WriteAttributes(sb).Indent().Write("enum").Next().Write(Name).Write(" : ").Write(Type).Open().Write(Fields).Close();
     }
 
     public record CaseEnum(CaseEnumGroup EnumGroup, string Name, IValue Value) : IValue

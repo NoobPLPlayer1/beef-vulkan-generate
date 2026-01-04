@@ -10,6 +10,7 @@ namespace BeefConstruct
     {
         public static Dictionary<string, BType> Translation;
 
+        public static BType Implicit = new("implicit", null);
         public static BType Void = new("void", null);
         public static BType VoidPtr = Void.Ptr();
 

@@ -15,7 +15,7 @@ namespace BeefConstruct
             throw new NotImplementedException();
         }
 
-        public StringBuilder Write(StringBuilder sb) => sb.Write(" => ").Write(Value).EndLine();
+        public StringBuilder Write(StringBuilder sb) => sb.Write(" => ").Write(Value).TrimEnd('\n').TrimEnd('\r').EndLine();
     }
 
     public record Scope : Attributable, ILogic, IScope

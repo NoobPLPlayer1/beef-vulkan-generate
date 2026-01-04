@@ -8,8 +8,8 @@ public static class VulkanBindingExtension
     public static Dictionary<string, string> TranslateWords = new();
     static int TabCount;
     public static StringBuilder Indent(this StringBuilder sb) => sb.Append('\t', TabCount);
-    public static StringBuilder Open(this StringBuilder sb) => sb.AppendLine().Append('\t', TabCount++).AppendLine("{");
-    public static StringBuilder Close(this StringBuilder sb) => sb.AppendLine().Append('\t', --TabCount).AppendLine("}");
+    public static StringBuilder Open(this StringBuilder sb) => sb.TrimEnd('\n').TrimEnd('\r').AppendLine().Append('\t', TabCount++).AppendLine("{");
+    public static StringBuilder Close(this StringBuilder sb) => sb.TrimEnd('\n').TrimEnd('\r').AppendLine().Append('\t', --TabCount).AppendLine("}");
 
     public static IEnumerable<T> OverAttributes<T>(this StringBuilder sb, IEnumerable<T> enumerable)
     {
@@ -98,12 +98,18 @@ public static class VulkanBindingExtension
         sb.Close();
     }
 
+    public static StringBuilder TrimEnd(this StringBuilder sb, char c = '\n')
+    {
+        while (sb[sb.Length - 1] == c)
+            sb.Remove(sb.Length - 1, 1);
+        return sb;
+    }
     public static StringBuilder Begin(this StringBuilder sb, char c = '(') => sb.Append(c);
-    public static StringBuilder End(this StringBuilder sb, char c = ')') => sb.Remove(sb.Length - 2, 2).Append(c);
+    public static StringBuilder End(this StringBuilder sb, char c = ')') => sb.TrimEnd('\n').TrimEnd('\r').Remove(sb.Length - 2, 2).Append(c);
     public static StringBuilder NextItem(this StringBuilder sb) => sb.Append(", ");
-    public static StringBuilder NextLine(this StringBuilder sb) => sb.Append("\n");
-    public static StringBuilder EndLine(this StringBuilder sb) => sb.Append(";\n");
-    public static StringBuilder Done(this StringBuilder sb) => sb.Append(";");
+    public static StringBuilder NextLine(this StringBuilder sb) => sb.TrimEnd('\n').TrimEnd('\r').Append("\n");
+    public static StringBuilder EndLine(this StringBuilder sb) => sb.TrimEnd('\n').TrimEnd('\r').Append(";\n");
+    public static StringBuilder Done(this StringBuilder sb) => sb.TrimEnd('\n').TrimEnd('\r').Append(";");
     public static StringBuilder Next(this StringBuilder sb) => sb.Append(' ');
     public static StringBuilder Dot(this StringBuilder sb) => sb.Append('.');
     public static StringBuilder Into(this StringBuilder sb) => sb.Append("=> ");

@@ -228,7 +228,7 @@ namespace BeefConstruct
         public static StringBuilder Write(this StringBuilder sb, IDeclaration def) => def.Write(sb);
         public static StringBuilder Write(this StringBuilder sb, ILogic def) => def.Write(sb);
         public static StringBuilder Write(this StringBuilder sb, IField def) => def.Write(sb);
-        public static StringBuilder Write(this StringBuilder sb, IValue def) => def?.Write(sb);
+        public static StringBuilder Write(this StringBuilder sb, IValue def) => def.Write(sb);
         public static StringBuilder Write(this StringBuilder sb, IContext def) => def.Write(sb);
         public static StringBuilder Write(this StringBuilder sb, IScope def) => def.Write(sb);
         public static StringBuilder Write(this StringBuilder sb, BType def) => def.Write(sb);

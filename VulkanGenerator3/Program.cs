@@ -1,13 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Net;
-using System.Text;
-using BeefConstruct;
-using static VulkanBindingExtension;
-using static Help;
-using static BeefConstruct.XMLUtility;
-using BeefConstruct;
-using System.Xml.Linq;
 using System.Xml;
+using static Help;
 
 Logger totalTimeLogger = new();
 Logger logger = new();
@@ -225,7 +219,7 @@ foreach (XmlNode node in constValues)
         string vkType = node.Attributes["type"].Value;
         var type = PrimitiveBeefType.Translation[vkType];
         string beefName = VkUpperToBeefTranslation(vkName);
-        ConstField field = new(beefName, new ConstValue(value, type));
+        ConstField field = new(beefName, new ConstValue(value.Replace("ULL", "UL"), type));
         ConstantsClass.Fields.Add(field);
         VulkanDefinitionBlock.Lines.Add(field);
         aliasType[vkName] = type;
@@ -258,6 +252,20 @@ foreach (XmlNode node in handles)
 
         TypeTranslation[vkValue] = beefType;
         Handles.Add(beefType, handle);
+
+        var conditionalAssign = new MemberFunction("operator ??=", PrimitiveBeefType.Void) { IsMutable = true };
+        Variable toSetToValue = new Variable("value", beefType);
+        conditionalAssign.Parameters.Add(toSetToValue);
+        conditionalAssign.CodeScope = new Scope()
+        {
+            new CustomLogic("if(this == 0) this = value"),
+        };
+        handle.Fields.Add(conditionalAssign);
+
+        var conditionalCheck = new StaticFunction("operator bool", PrimitiveBeefType.Implicit);
+        conditionalCheck.Parameters.Add(toSetToValue);
+        conditionalCheck.CodeScope = new ImmediateReturn(new Calculate("!=", toSetToValue, new ConstValue("0", beefType)));
+        handle.Fields.Add(conditionalCheck);
 
         if (handle.Name == "Instance")
             instanceHandel = handle;
