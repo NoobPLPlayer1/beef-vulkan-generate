@@ -1,6 +1,9 @@
-﻿using System.Diagnostics;
+﻿using BeefConstruct;
+using System.Diagnostics;
 using System.Net;
+using System.Reflection.Metadata;
 using System.Xml;
+using System.Xml.Linq;
 using static Help;
 
 Logger totalTimeLogger = new();
@@ -64,26 +67,27 @@ List<(XmlNode Node, DataDefinition TypeDef, BType Type)> DataTypes = new();
 Dictionary<BType, DataDefinition> Handles = new();
 Dictionary<string, BType> aliasType = new();
 Dictionary<string, Field> extensionFunctionPointers = new();
+Dictionary<string, List<DataDefinition>> structExtends = new();
 
 var tags = document.SelectSingleNode("/registry/tags");
 var constants = document.SelectSingleNode("/registry/enums[@name='API Constants']");
 var types = document.SelectSingleNode("/registry/types");
 var extensions = document.SelectNodes("/registry/extensions/extension[not(@supported='disabled')]");
 var features = document.SelectNodes("/registry/feature");
-var enumGroups = document.SelectNodes("/registry/enums[not(@name='API Constants')]");
-var commands = document.SelectNodes("/registry/commands/command");
+var enumGroups = document.SelectNodes("/registry/enums[not(@name='API Constants') and not(@api='vulkansc')]");
+var commands = document.SelectNodes("/registry/commands/command[not(@api='vulkansc')]");
 
-var structs = types.SelectNodes("./type[@category='struct']");
-var emptyBitFlags = types.SelectNodes("./type[not(@requires or @alias) and @category='bitmask']");
-var bitFlags = types.SelectNodes("./type[@requires and @category='bitmask']");
-var bitFlagAlias = types.SelectNodes("./type[@bitvalues and @category='bitmask']");
-var alias = types.SelectNodes("./type[@alias and @name]");
-var handles = types.SelectNodes("./type[@category='handle' and not(@alias)]");
-var unions = types.SelectNodes("./type[@category='union']");
-var funcpointers = types.SelectNodes("./type[@category='funcpointer']");
+var structs = types.SelectNodes("./type[@category='struct' and not(@api='vulkansc')]");
+var emptyBitFlags = types.SelectNodes("./type[not(@requires or @alias) and @category='bitmask' and not(@api='vulkansc')]");
+var bitFlags = types.SelectNodes("./type[@requires and @category='bitmask' and not(@api='vulkansc')]");
+var bitFlagAlias = types.SelectNodes("./type[@bitvalues and @category='bitmask' and not(@api='vulkansc')]");
+var alias = types.SelectNodes("./type[@alias and @name and not(@api='vulkansc')]");
+var handles = types.SelectNodes("./type[@category='handle' and not(@alias) and not(@api='vulkansc')]");
+var unions = types.SelectNodes("./type[@category='union' and not(@api='vulkansc')]");
+var funcpointers = types.SelectNodes("./type[@category='funcpointer' and not(@api='vulkansc')]");
 
-var constValues = constants.SelectNodes("./enum[@value]");
-var constAlias = constants.SelectNodes("./enum[@alias]");
+var constValues = constants.SelectNodes("./enum[@value and not(@api='vulkansc')]");
+var constAlias = constants.SelectNodes("./enum[@alias and not(@api='vulkansc')]");
 
 logger.Timestamp("Prepare data");
 
@@ -121,18 +125,18 @@ foreach (XmlNode node in enumGroups)
     TypeTranslation[vkEnumGroupName] = beefType;
     enumTypes.Add(enumType);
 
-    foreach (XmlNode child in node.SelectNodes($"./enum[@value]"))
+    foreach (XmlNode child in node.SelectNodes($"./enum[@value and not(@api='vulkansc')]"))
     {
         enumType.AddField(FixEnumFieldName(child.Attributes["name"].Value, VkLowerToBeefTranslation(vkEnumGroupName)), new ConstValue(child.Attributes["value"].Value, PrimitiveBeefType.UInt32), out _);
         enumsAdded.Add(child.Attributes["name"].Value);
     }
-    foreach (XmlNode child in node.SelectNodes($"./enum[@bitpos]"))
+    foreach (XmlNode child in node.SelectNodes($"./enum[@bitpos and not(@api='vulkansc')]"))
     {
-        enumType.AddField(FixEnumFieldName(child.Attributes["name"].Value, VkLowerToBeefTranslation(vkEnumGroupName)), new ConstValue($"1 << {child.Attributes["bitpos"].Value}", PrimitiveBeefType.UInt32), out _);
+        enumType.AddField(FixEnumFieldName(child.Attributes["name"].Value, VkLowerToBeefTranslation(vkEnumGroupName)), new ConstValue($"(.)1 << {child.Attributes["bitpos"].Value}", PrimitiveBeefType.UInt32), out _);
         enumsAdded.Add(child.Attributes["name"].Value);
     }
     foreach (XmlNode feature in features)
-        foreach (XmlNode child in feature.SelectNodes($"./require/enum[@extends='{vkEnumGroupName}' and @offset]"))
+        foreach (XmlNode child in feature.SelectNodes($"./require/enum[@extends='{vkEnumGroupName}' and @offset and not(@api='vulkansc')]"))
         {
             if (!enumsAdded.Contains(child.Attributes["name"].Value))
             {
@@ -147,7 +151,7 @@ foreach (XmlNode node in enumGroups)
     foreach (XmlNode ext in extensions)
     {
         int extNumber = int.Parse(ext.Attributes["number"].Value);
-        foreach (XmlNode child in ext.SelectNodes($"./require/enum[@extends='{vkEnumGroupName}' and @offset]"))
+        foreach (XmlNode child in ext.SelectNodes($"./require/enum[@extends='{vkEnumGroupName}' and @offset and not(@api='vulkansc')]"))
         {
 
 
@@ -161,7 +165,7 @@ foreach (XmlNode node in enumGroups)
 
         }
     }
-    foreach (XmlNode child in node.SelectNodes($"../feature/require/enum[@extends='{vkEnumGroupName}' and @value] | ../extensions/extension/require/enum[@extends='{vkEnumGroupName}' and @value]"))
+    foreach (XmlNode child in node.SelectNodes($"../feature/require/enum[@extends='{vkEnumGroupName}' and @value and not(@api='vulkansc')] | ../extensions/extension/require/enum[@extends='{vkEnumGroupName}' and @value]"))
     {
         if (!enumsAdded.Contains(child.Attributes["name"].Value))
         {
@@ -169,11 +173,11 @@ foreach (XmlNode node in enumGroups)
             enumsAdded.Add(child.Attributes["name"].Value);
         }
     }
-    foreach (XmlNode child in node.SelectNodes($"../feature/require/enum[@extends='{vkEnumGroupName}' and @bitpos] | ../extensions/extension/require/enum[@extends='{vkEnumGroupName}' and @bitpos]"))
+    foreach (XmlNode child in node.SelectNodes($"../feature/require/enum[@extends='{vkEnumGroupName}' and @bitpos and not(@api='vulkansc')] | ../extensions/extension/require/enum[@extends='{vkEnumGroupName}' and @bitpos]"))
     {
         if (!enumsAdded.Contains(child.Attributes["name"].Value))
         {
-            enumType.AddField(FixEnumFieldName(child.Attributes["name"].Value, VkLowerToBeefTranslation(vkEnumGroupName)), new ConstValue($"1 << {child.Attributes["bitpos"].Value}", PrimitiveBeefType.UInt32), out _);
+            enumType.AddField(FixEnumFieldName(child.Attributes["name"].Value, VkLowerToBeefTranslation(vkEnumGroupName)), new ConstValue($"(.)1 << {child.Attributes["bitpos"].Value}", PrimitiveBeefType.UInt32), out _);
             enumsAdded.Add(child.Attributes["name"].Value);
         }
     }
@@ -184,9 +188,9 @@ foreach (XmlNode child in extensions)
 {
     var extType = child.Attributes["type"].Value;
 
-    var requireNode = child.SelectSingleNode("require");
-    var versionNode = requireNode.SelectNodes("./enum")[0];
-    var nameNode = requireNode.SelectNodes("./enum")[1];
+    var requireNode = child.SelectSingleNode("require[not(@api='vulkansc')]");
+    var versionNode = requireNode.SelectNodes("./enum[not(@api='vulkansc')]")[0];
+    var nameNode = requireNode.SelectNodes("./enum[not(@api='vulkansc')]")[1];
 
     var version = int.Parse(versionNode.Attributes["value"].Value);
 
@@ -237,7 +241,8 @@ foreach (XmlNode node in constAlias)
 logger.Timestamp("Create const values");
 
 foreach (XmlNode node in funcpointers)
-    TypeTranslation[node.SelectSingleNode("name").InnerText] = PrimitiveBeefType.VoidPtr;
+    if(node.SelectSingleNode("name")?.InnerText is string str)
+        TypeTranslation[str] = PrimitiveBeefType.VoidPtr;
 foreach (XmlNode node in handles)
 {
     string cat = node.Attributes["category"].Value;
@@ -279,7 +284,7 @@ foreach (XmlNode node in unions)
     CreateStruct(node).Attributes.Add(Attrib.Union);
 foreach (XmlNode node in emptyBitFlags)
 {
-    var realType = TypeTranslation[node.SelectSingleNode("type").InnerText];
+    var realType = TypeTranslation[node.SelectSingleNode("type[not(@api='vulkansc')]").InnerText];
     TypeTranslation[node.SelectSingleNode("name").InnerText] = realType;
 }
 foreach (XmlNode node in bitFlags)
@@ -314,10 +319,12 @@ while (aliasNodes.Count > 0)
         else
             aliasNodes.Add(node);
     }
-} 
+}
 
 foreach (var (node, dataType, type) in DataTypes)
     InitializeDataType(node, dataType, type);
+foreach (var (node, dataType, type) in DataTypes)
+    AddExtensions(node, dataType, type);
 
 
 logger.Timestamp("Data types done.");
@@ -331,11 +338,11 @@ await Task.WhenAll(tasks);
 logger.Timestamp("Sync enums and datatypes done.");
 foreach (XmlNode node in commands)
 {
-    var proto = node.SelectSingleNode("proto");
+    var proto = node.SelectSingleNode("proto[not(@api='vulkansc')]");
     if (proto is not null)
     {
         var functionName = proto.SelectSingleNode("name").InnerText;
-        var returnType = proto.SelectSingleNode("type").InnerText;
+        var returnType = proto.SelectSingleNode("type[not(@api='vulkansc')]").InnerText;
 
         Dictionary<string, int> paramNameIndex = new();
         List<ParamInfo> paramInfos = new();
@@ -343,9 +350,10 @@ foreach (XmlNode node in commands)
         List<ParamInfo> optParams = new();
 
         int paramIndex = 0;
-        foreach (XmlNode param in node.SelectNodes("param"))
-        {
-            paramNameIndex.Add(param.SelectSingleNode("name").InnerText, paramIndex++);
+        foreach (XmlNode param in node.SelectNodes("param[not(@api='vulkansc')]"))
+        { 
+            var name = param.SelectSingleNode("name").InnerText;
+            paramNameIndex.Add(name, paramIndex++);
             HandleParam(param, out var info);
             paramInfos.Add(info);
             if (info.IsOptional)
@@ -356,7 +364,7 @@ foreach (XmlNode node in commands)
 
         Function function = null;
         FunctionCall staticFunctionCall;
-        if (functionName != "vkGetInstanceProcAddr" && functionName != "vkGetDeviceProcAddr" && functionName != "vkCreateInstance")
+        if (functionName is not ("vkGetInstanceProcAddr" or "vkGetDeviceProcAddr" or "vkCreateInstance" or "vkEnumerateInstanceExtensionProperties" or "vkEnumerateInstanceLayerProperties" or "vkEnumerateInstanceVersion"))
         {
             FunctionDefinition functionDefinition = new FunctionDefinition(functionName, Namespace) { 
                 ReturnType = TypeTranslation[returnType] 
@@ -449,7 +457,7 @@ foreach (XmlNode node in commands)
 
         string funcName = VkLowerToBeefTranslation(functionName);
 
-        if (optParams.Count > 0)
+        if (optParams.Count > 0 || true)
         {
             paramNameIndex.Clear();
             paramInfos.Clear();
@@ -487,17 +495,91 @@ foreach (XmlNode node in commands)
             TryCreateConstArrayFunc(function, paramNameIndex);
             TryCreateMemberFunc(function);
         }
-        
+
+        var arrayOutputParameters = optParams.Where(p => p.LengthParameterName != "null-terminated" && p.LengthParameterName is not null).GroupBy(a => a.LengthParameterName);
+        if (arrayOutputParameters.Count() == 1) {
+            var onlyGroup = arrayOutputParameters.First();
+            var countParam = function.Parameters.Find(p => p.Name == ParamTranslation(onlyGroup.Key));
+
+            if(countParam is not null && countParam.Type.Underlying is not null)
+            {
+                var arrayParam = onlyGroup.Select(g => function.Parameters.First(p => p.Name == ParamTranslation(g.Name))).ToArray();
+                var restParam = function.Parameters.Where(p => p != countParam && !arrayParam.Contains(p)).ToArray();
+
+                Variable firstArray = new(arrayParam.First().Name, arrayParam.First().Type.Underlying.Array());
+                Variable local = new(countParam.Name, countParam.Type.Underlying);
+                StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
+                {
+                    StartArguments = function.Parameters.Select<IParameter, IValue>(p =>
+                    {
+                        if (arrayParam.Contains(p))
+                        {
+                            return new ConstValue("null", p.Type);
+                        }
+                        else if (countParam == p)
+                        {
+                            return local.Refrence();
+                        }
+                        else
+                        {
+                            return new ConstValue(p.Name, p.Type);
+                        }
+                    }).ToArray(),
+                    StartGenerics = function.GenericArguments.ToArray(),
+                };
+                StaticFunctionCall getArrayDataInvoktion = new(Namespace, function)
+                {
+                    StartArguments = function.Parameters.Select<IParameter, IValue>(p =>
+                    {
+                        if (arrayParam.Contains(p))
+                        {
+                            return ((Variable)p).AccessField("CArray()", p.Type);
+                        }
+                        else if (countParam == p)
+                        {
+                            return local.Refrence();
+                        }
+                        else
+                        {
+                            return new ConstValue(p.Name, p.Type);
+                        }
+                    }).ToArray(),
+                    StartGenerics = function.GenericArguments.ToArray(),
+                };
+
+                StaticFunction staticFunction = new(funcName.Replace(function.Parameters[0].Type.Name, ""), new BType("mixin", null))
+                {
+                    GenericArguments = new(function.GenericArguments),
+                };
+                staticFunction.CodeScope.AddLogic(DeclareLocal.Zero(local));
+                staticFunction.CodeScope.AddLogic(getArrayLengthInvoktion);
+                staticFunction.CodeScope.AddLogic(new DeclareLocal(firstArray, new AllocateArray("scope:mixin", local)));
+                foreach (var array in arrayParam.Skip(1))
+                {
+                    Variable outParameter = new(array.Name, array.Type.Underlying.Array().Out());
+                    staticFunction.Parameters.Add(outParameter);
+                    staticFunction.CodeScope.AddLogic(new Assign(outParameter, new AllocateArray("scope:mixin", local)));
+                }
+                staticFunction.CodeScope.AddLogic(getArrayDataInvoktion);
+                staticFunction.CodeScope.AddLogic(new MixinReturn(firstArray));
+
+                staticFunction.Parameters.AddRange(restParam);
+                VulkanDefinitionBlock.Lines.Add(staticFunction);
+            }
+        }
+
+
         void TryCreateConstArrayFunc(IFunction function, Dictionary<string, int> paramNameToIndex)
         {
             Dictionary<int, int> arrayLinkedValues = new();
 
-            foreach (XmlNode param in node.SelectNodes("./param[@len]"))
+            foreach (XmlNode param in node.SelectNodes("./param[@len and not(@api='vulkansc')]"))
             {
                 if (paramNameToIndex.TryGetValue(param.Attributes["len"].Value, out var lenParamIndex))
                 {
                     int paramIndex = paramNameToIndex[param.SelectSingleNode("name").InnerText];
-                    if (paramInfos[lenParamIndex].Type.Name != "*" && paramInfos[paramIndex].BaseType !=  PrimitiveBeefType.Void) // Count value is not pointer
+                    if (paramInfos[lenParamIndex].Type.Name != "*" && paramInfos[paramIndex].BaseType != PrimitiveBeefType.Void // Count value is not pointer
+                        && paramInfos[lenParamIndex].RefType == RefType.None) // and must not be a ref type
                         arrayLinkedValues.Add(paramIndex, lenParamIndex);
                 }
             }
@@ -532,6 +614,7 @@ foreach (XmlNode node in commands)
                         }
                         else
                         {
+
                             GenericConstParameter generic = new(paramInfos[k].Name, paramInfos[k].Type);
                             constArrayFunction.GenericArguments.Add(generic);
                             beefInvoktion.PassArgument(generic);
@@ -572,85 +655,166 @@ foreach (XmlNode node in commands)
                 else if (funcName.StartsWith("Allocate"))
                     funcName = "Allocate";
 
-                if ((funcName.StartsWith("Get") || funcName.StartsWith("Enumerate")) && function.Parameters.Count == 3 && function.Parameters[1].Type.Underlying is not null && function.Parameters[1].Type.Underlying.Name.StartsWith("uint") && function.Parameters[2].Type.Name == "*")
+                var arrayOutputParameters = optParams.Where(p => p.LengthParameterName != "null-terminated" && p.LengthParameterName is not null).GroupBy(a => a.LengthParameterName);
+                if (arrayOutputParameters.Count() == 1)
                 {
+                    var onlyGroup = arrayOutputParameters.First();
+                    var countParam = function.Parameters.Find(p => p.Name == ParamTranslation(onlyGroup.Key));
+
+                    if (countParam is not null && countParam.Type.Underlying is not null)
                     {
-                        Variable listArgument = new("list", new BType("System.Collections.List", null).Generic(function.Parameters[2].Type.Underlying));
-                        Variable local = new("count", function.Parameters[1].Type.Underlying);
+                        var arrayParam = onlyGroup.Select(g => function.Parameters.First(p => p.Name == ParamTranslation(g.Name))).ToArray();
+                        var restParam = function.Parameters.Skip(1).Where(p => p != countParam && !arrayParam.Contains(p)).ToArray();
+
+                        Variable firstArray = new(arrayParam.First().Name, arrayParam.First().Type.Underlying.Array());
+                        Variable local = new(countParam.Name, countParam.Type.Underlying);
                         StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
                         {
-                            StartArguments = new[]
+                            StartArguments = function.Parameters.Select<IParameter, IValue>(p =>
                             {
-                        (IValue)new ConstValue("this", function.Parameters[0].Type),
-                        local.Refrence(),
-                        new ConstValue("null", function.Parameters[2].Type),
-                        },
+                                if (arrayParam.Contains(p))
+                                {
+                                    return new ConstValue("null", p.Type);
+                                }
+                                else if (countParam == p)
+                                {
+                                    return local.Refrence();
+                                }
+                                else if(restParam.Contains(p))
+                                {
+                                    return new ConstValue(p.Name, p.Type);
+                                }
+                                else
+                                {
+                                    return new ConstValue("this", p.Type);
+                                }
+                            }).ToArray(),
                             StartGenerics = function.GenericArguments.ToArray(),
                         };
                         StaticFunctionCall getArrayDataInvoktion = new(Namespace, function)
                         {
-                            StartArguments = new[]
+                            StartArguments = function.Parameters.Select<IParameter, IValue>(p =>
                             {
-                        (IValue)new ConstValue("this", function.Parameters[0].Type),
-                        local.Refrence(),
-                        listArgument.AccessField("Ptr", function.Parameters[2].Type),
-                        },
+                                if (arrayParam.Contains(p))
+                                {
+                                    return ((Variable)p).AccessField("CArray()", p.Type);
+                                }
+                                else if (countParam == p)
+                                {
+                                    return local.Refrence();
+                                }
+                                else if (restParam.Contains(p))
+                                {
+                                    return new ConstValue(p.Name, p.Type);
+                                }
+                                else
+                                {
+                                    return new ConstValue("this", p.Type);
+                                }
+                            }).ToArray(),
                             StartGenerics = function.GenericArguments.ToArray(),
-                        };
-                        MemberFunction memberFunction = new(funcName.Replace(function.Parameters[0].Type.Name, ""), function.ReturnType)
-                        {
-                            GenericArguments = new(function.GenericArguments),
-                            Parameters = new()
-                            {
-                                listArgument
-                            },
                         };
 
-                        memberFunction.CodeScope.AddLogic(DeclareLocal.Uninitialized(local));
-                        memberFunction.CodeScope.AddLogic(getArrayLengthInvoktion);
-                        memberFunction.CodeScope.AddLogic(new Assign(listArgument.AccessField("Count", PrimitiveBeefType.Int64), local));
-                        if (memberFunction.ReturnType == PrimitiveBeefType.Void)
-                            memberFunction.CodeScope.AddLogic(getArrayDataInvoktion);
-                        else
-                            memberFunction.CodeScope.AddLogic(new Return(getArrayDataInvoktion));
-                        handle.Fields.Add(memberFunction);
-                    }
-                    {
-                        Variable array = new("array", function.Parameters[2].Type.Underlying.Array());
-                        Variable local = new("count", function.Parameters[1].Type.Underlying);
-                        StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
-                        {
-                            StartArguments = new[]
-                            {
-                        (IValue)new ConstValue("this", function.Parameters[0].Type),
-                        local.Refrence(),
-                        new ConstValue("null", function.Parameters[2].Type),
-                        },
-                            StartGenerics = function.GenericArguments.ToArray(),
-                        };
-                        StaticFunctionCall getArrayDataInvoktion = new(Namespace, function)
-                        {
-                            StartArguments = new[]
-                            {
-                        (IValue)new ConstValue("this", function.Parameters[0].Type),
-                        local.Refrence(),
-                        array.AccessField("CArray()", function.Parameters[2].Type),
-                        },
-                            StartGenerics = function.GenericArguments.ToArray(),
-                        };
+
                         MemberFunction memberFunction = new(funcName.Replace(function.Parameters[0].Type.Name, ""), new BType("mixin", null))
                         {
                             GenericArguments = new(function.GenericArguments),
                         };
-
-                        memberFunction.CodeScope.AddLogic(DeclareLocal.Uninitialized(local));
+                        memberFunction.CodeScope.AddLogic(DeclareLocal.Zero(local));
                         memberFunction.CodeScope.AddLogic(getArrayLengthInvoktion);
-                        memberFunction.CodeScope.AddLogic(new DeclareLocal(array,  new AllocateArray("scope:mixin", local)));
+                        memberFunction.CodeScope.AddLogic(new DeclareLocal(firstArray, new AllocateArray("scope:mixin", local)));
+                        foreach (var array in arrayParam.Skip(1))
+                        {
+                            Variable outParameter = new(array.Name, array.Type.Underlying.Array().Out());
+                            memberFunction.Parameters.Add(outParameter);
+                            memberFunction.CodeScope.AddLogic(new Assign(outParameter, new AllocateArray("scope:mixin", local)));
+                        }
                         memberFunction.CodeScope.AddLogic(getArrayDataInvoktion);
-                        memberFunction.CodeScope.AddLogic(new MixinReturn(array));
+                        memberFunction.CodeScope.AddLogic(new MixinReturn(firstArray));
+
+                        memberFunction.Parameters.AddRange(restParam);
                         handle.Fields.Add(memberFunction);
                     }
                 }
+                //if ((funcName.StartsWith("Get") || funcName.StartsWith("Enumerate")) && function.Parameters.Count == 3 && function.Parameters[1].Type.Underlying is not null && function.Parameters[1].Type.Underlying.Name.StartsWith("uint") && function.Parameters[2].Type.Name == "*")
+                //{
+                //    {
+                //        Variable listArgument = new("list", new BType("System.Collections.List", null).Generic(function.Parameters[2].Type.Underlying));
+                //        Variable local = new("count", function.Parameters[1].Type.Underlying);
+                //        StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
+                //        {
+                //            StartArguments = new[]
+                //            {
+                //        (IValue)new ConstValue("this", function.Parameters[0].Type),
+                //        local.Refrence(),
+                //        new ConstValue("null", function.Parameters[2].Type),
+                //        },
+                //            StartGenerics = function.GenericArguments.ToArray(),
+                //        };
+                //        StaticFunctionCall getArrayDataInvoktion = new(Namespace, function)
+                //        {
+                //            StartArguments = new[]
+                //            {
+                //        (IValue)new ConstValue("this", function.Parameters[0].Type),
+                //        local.Refrence(),
+                //        listArgument.AccessField("Ptr", function.Parameters[2].Type),
+                //        },
+                //            StartGenerics = function.GenericArguments.ToArray(),
+                //        };
+                        //MemberFunction memberFunction = new(funcName.Replace(function.Parameters[0].Type.Name, ""), function.ReturnType)
+                        //{
+                        //    GenericArguments = new(function.GenericArguments),
+                        //    Parameters = new()
+                        //    {
+                        //        listArgument
+                        //    },
+                        //};
+
+                        //memberFunction.CodeScope.AddLogic(DeclareLocal.Uninitialized(local));
+                        //memberFunction.CodeScope.AddLogic(getArrayLengthInvoktion);
+                        //memberFunction.CodeScope.AddLogic(new Assign(listArgument.AccessField("Count", PrimitiveBeefType.Int64), local));
+                        //if (memberFunction.ReturnType == PrimitiveBeefType.Void)
+                        //    memberFunction.CodeScope.AddLogic(getArrayDataInvoktion);
+                        //else
+                        //    memberFunction.CodeScope.AddLogic(new Return(getArrayDataInvoktion));
+                        //handle.Fields.Add(memberFunction);
+                //    }
+                //    {
+                //        Variable array = new("array", function.Parameters[2].Type.Underlying.Array());
+                //        Variable local = new("count", function.Parameters[1].Type.Underlying);
+                //        StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
+                //        {
+                //            StartArguments = new[]
+                //            {
+                //        (IValue)new ConstValue("this", function.Parameters[0].Type),
+                //        local.Refrence(),
+                //        new ConstValue("null", function.Parameters[2].Type),
+                //        },
+                //            StartGenerics = function.GenericArguments.ToArray(),
+                //        };
+                //        StaticFunctionCall getArrayDataInvoktion = new(Namespace, function)
+                //        {
+                //            StartArguments = new[]
+                //            {
+                //        (IValue)new ConstValue("this", function.Parameters[0].Type),
+                //        local.Refrence(),
+                //        array.AccessField("CArray()", function.Parameters[2].Type),
+                //        },
+                //            StartGenerics = function.GenericArguments.ToArray(),
+                //        };
+                //        MemberFunction memberFunction = new(funcName.Replace(function.Parameters[0].Type.Name, ""), new BType("mixin", null))
+                //        {
+                //            GenericArguments = new(function.GenericArguments),
+                //        };
+
+                //        memberFunction.CodeScope.AddLogic(DeclareLocal.Uninitialized(local));
+                //        memberFunction.CodeScope.AddLogic(getArrayLengthInvoktion);
+                //        memberFunction.CodeScope.AddLogic(new DeclareLocal(array,  new AllocateArray("scope:mixin", local)));
+                //        memberFunction.CodeScope.AddLogic(getArrayDataInvoktion);
+                //        memberFunction.CodeScope.AddLogic(new MixinReturn(array));
+                //        handle.Fields.Add(memberFunction);
+                //    }
+                //}
 
                 CreateMemberFunc(function, funcName);
             }
@@ -752,6 +916,7 @@ DataDefinition CreateStruct(XmlNode node)
 {
     XmlAttributeCollection attribs = node.Attributes;
     string vkValue = attribs["name"].Value;
+    string vkStructExtends = attribs["structextends"]?.Value;
     string beefValue = VkLowerToBeefTranslation(vkValue);
     DataDefinition dataType = new(beefValue, Namespace)
     {
@@ -767,12 +932,25 @@ DataDefinition CreateStruct(XmlNode node)
     TypeTranslation[vkValue] = beefType;
     DataTypes.Add((node, dataType, beefType));
 
+    if(vkStructExtends is not null)
+    {
+        foreach(var extend in vkStructExtends.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if(!structExtends.TryGetValue(extend, out var list))
+            {
+                list = new();
+                structExtends.Add(extend, list);
+            }
+            list.Add(dataType);
+        }
+    }
+
     return dataType;
 }
 
 void InitializeDataType(XmlNode node, DataDefinition dataType, BType beefType)
 {
-    var memberNodes = node.SelectNodes("member");
+    var memberNodes = node.SelectNodes("member[not(@api='vulkansc')]");
     var memberInfos = new MemberInfo[memberNodes.Count];
     var members = new Field[memberNodes.Count];
     Dictionary<string, int> memberNameToIndex = new();
@@ -803,7 +981,7 @@ void InitializeDataType(XmlNode node, DataDefinition dataType, BType beefType)
 
     Dictionary<int, List<int>> arrayLinkedValues = new();
 
-    foreach (XmlNode member in node.SelectNodes("./member[@len]"))
+    foreach (XmlNode member in node.SelectNodes("./member[@len and not(@api='vulkansc')]"))
     {
         int ptrIndex = memberNameToIndex[member.SelectSingleNode("name").InnerText];
         if (memberNameToIndex.TryGetValue(new(member.Attributes["len"].Value.TakeWhile((c) => c != ',').ToArray()), out var lenMemberIndex) && members[ptrIndex].Type.BaseType != PrimitiveBeefType.Void)
@@ -821,9 +999,8 @@ void InitializeDataType(XmlNode node, DataDefinition dataType, BType beefType)
     foreach (var kvp in arrayLinkedValues)
     {
         var lenMember = members[kvp.Key];
-        if (kvp.Value.Count == 1)
+        if (kvp.Value.Count == 1 && kvp.Value[0] is int fieldIndex && members[fieldIndex].Type.Name == "*")
         {
-            var fieldIndex = kvp.Value[0];
             var fieldMember = members[fieldIndex] with { Type = members[fieldIndex].Type.Underlying };
             BType listType = beefSpan.Generic(fieldMember.Type);
 
@@ -927,7 +1104,132 @@ void InitializeDataType(XmlNode node, DataDefinition dataType, BType beefType)
             call.PassGenericRange(createFunc.GenericArguments);
             createFuncRedirect.CodeScope = new ImmediateReturn(call);
             dataType.Fields.Add(createFuncRedirect);
-            createInfoFunctions.Add(beefType, createFunc);
+            if(!createInfoFunctions.TryAdd(beefType, createFunc))
+                Console.WriteLine($"Failed to add {beefType} create info function because a function was already added.");
+        }
+    }
+
+    if(dataType.Name.Contains("Limit") || dataType.Name.Contains("Features") || dataType.Name.Contains("Properties"))
+    {
+        //DataDefinition compareStruct = new(dataType.Name + "Compare", dataType.Context);
+        DataDefinition compareStruct = new("Compare", dataType);
+        BType featureCompare = new BType("FeatureCompare", null);
+
+        StaticFunction equalOperator = new("operator ==", PrimitiveBeefType.Bool32)
+        {
+            Attrib.Commutable,
+            Attrib.Inline
+        };
+        equalOperator.Parameters.Add(new Variable("from", PrimitiveBeefType.Self));
+        equalOperator.Parameters.Add(new Variable("to", dataType.GetBeefType()));
+        // if(!from.ShaderBufferInt64Atomics.Compare(to.ShaderBufferInt64Atomics)) return false;
+
+        foreach (var field in dataType.Fields.Where(f => f is Field && f.Name != "SType" && f.Name != "PNext"))
+        {
+            equalOperator.CodeScope.AddLogic(new CustomLogic($"if(!from.{field.Name}.Compare(to.{field.Name})) return false"));
+            var compField = new Field(field.Name, featureCompare.Generic(field.Type));
+            compareStruct.Fields.Add(compField);
+        }
+        equalOperator.CodeScope.AddLogic(new CustomLogic("return true"));
+        compareStruct.Fields.Add(equalOperator);
+        dataType.Definitions.Add(compareStruct);
+    }
+}
+
+void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
+{
+    if (structExtends.TryGetValue(node.Attributes["name"]?.Value, out var extendedList))
+    {
+        foreach (var extendedType in extendedList)
+        {
+
+            var extName = extendedType.Name.Replace("CreateInfo", "").RemoveFromStart("Device").RemoveFromStart("Instance").RemoveFromStart("PhysicalDevice");
+            if (dataType.Fields.Any(f => f.Name == extName))
+                extName = extendedType.Name;
+            extName = char.IsNumber(extName[0]) ? "_" + extName : extName;
+            Property extensionFieldPtr = new("Extension" + extName, extendedType.GetBeefType().Ptr());
+            var structType = extendedType.Fields.Select(f => f as Field).First(f => f is not null && f.Name == "SType");
+            extensionFieldPtr.Set = new Scope()
+            {
+                new CustomLogic("value.PNext = PNext"),
+                new CustomLogic("PNext = value"),
+            };
+
+            if(structType.InitialValue is ConstValue sTypeValue)
+            {
+                extensionFieldPtr.Get = new Scope()
+                {
+                    new CustomLogic($"{extensionFieldPtr.Type} next = ({extensionFieldPtr.Type})PNext"),
+                    new Scope()
+                    {
+                        Prescope = "while(next != null) ",
+                        Lines = new()
+                        {
+                            new CustomLogic($"if(next.SType == {sTypeValue.Value}) return (.)next"),
+                            new CustomLogic($"next = ({extensionFieldPtr.Type})next.PNext")
+                        }
+                    },
+                    new CustomLogic("return next"),
+                };
+            }
+            dataType.Fields.Add(extensionFieldPtr);
+
+            if(!extendedType.Fields.Any(f => f.Name == "SType" && f is Field field && field.InitialValue is null))
+            {
+                var validExtendedMemberFields = extendedType.Fields.Where(f => f.Name != "SType" && f.Name != "PNext" && f is Field);
+                if (validExtendedMemberFields.Count() == 1)
+                {
+                    var field = validExtendedMemberFields.First();
+                    var fieldName = field.Name.RemoveFromStart("Device").RemoveFromStart("Instance").RemoveFromStart("PhysicalDevice");
+                    fieldName = char.IsNumber(fieldName[0]) ? "_" + fieldName : fieldName;
+
+                    //if (field.Type == PrimitiveBeefType.Bool32 && !fieldName.Contains("Enable"))
+                    //    fieldName = "Enable" + fieldName;
+
+                    if (dataType.Fields.Any(f => f.Name == fieldName))
+                        fieldName = extName;
+                    Property extensionFieldSingle = new(fieldName, field.Type);
+                    extensionFieldSingle.Set = new Scope()
+                {
+                    new CustomLogic($"var ptr = VulkanParameterAllocator.TempAlloc({extendedType.GetBeefType()}.Create({field.Name}: value))"),
+                    new CustomLogic($"Extension{extName} = ptr"),
+                };
+                    dataType.Fields.Add(extensionFieldSingle);
+                }
+                else
+                {
+                    Property extensionField = new(extName, extendedType.GetBeefType().Ref());
+                    extensionField.Set = new Scope()
+                {
+                    new CustomLogic("var ptr = VulkanParameterAllocator.TempAlloc(value)"),
+                    new CustomLogic($"Extension{extName} = ptr"),
+                };
+                    extensionField.GetMut = true;
+
+                    if (structType.InitialValue is ConstValue sTypeValue2)
+                    {
+                        extensionField.Get = new Scope()
+                    {
+                        new CustomLogic($"{extensionFieldPtr.Type} next = ({extensionFieldPtr.Type})PNext"),
+                        new Scope()
+                        {
+                            Prescope = "while(next != null) ",
+                            Lines = new()
+                            {
+                                new CustomLogic($"if(next.SType == {sTypeValue2.Value}) return ref *(.)next"),
+                                new CustomLogic($"next = ({extensionFieldPtr.Type})next.PNext")
+                            }
+                        },
+                        new CustomLogic($"next = VulkanParameterAllocator.TempAlloc(default({extendedType.GetBeefType()}))"),
+                        new CustomLogic($"next.SType = {(structType.InitialValue as ConstValue).Value}"),
+                        new CustomLogic($"next.PNext = PNext"),
+                        new CustomLogic($"PNext = next"),
+                        new CustomLogic($"return ref *next"),
+                    };
+                    }
+                    dataType.Fields.Add(extensionField);
+                }
+            }
         }
     }
 }
@@ -937,7 +1239,7 @@ void HandleParam(XmlNode param, out ParamInfo info)
     var arrayRef = RefType.None;
     var itemRef = RefType.None;
     var nameNode = param.SelectSingleNode("name");
-    var typeNode = param.SelectSingleNode("type");
+    var typeNode = param.SelectSingleNode("type[not(@api='vulkansc')]");
     var beefDataType = PrimitiveBeefType.Void;
     if (TypeTranslation.TryGetValue(typeNode.InnerText, out var realType))
         beefDataType = realType;
@@ -972,7 +1274,12 @@ void HandleParam(XmlNode param, out ParamInfo info)
 
     ConstArrayTransformation(ref beefPointerType, arrayNode);
 
-    info = new(nameNode.InnerText, beefDataType, beefPointerType, arrayRef, itemRef, param.Attributes["optional"]?.Value == "true");
+    var name = nameNode.InnerText;
+    if (name == "params")
+        name = "Params";
+
+    info = new(name, beefDataType, beefPointerType, arrayRef, itemRef, param.Attributes["optional"]?.Value == "true");
+    info.LengthParameterName = param.Attributes["len"]?.Value; 
 }
 
 void ConstArrayTransformation(ref BType beefType, XmlNode node)
@@ -997,7 +1304,7 @@ void ConstArrayTransformation(ref BType beefType, XmlNode node)
 void HandleField(XmlNode param, out MemberInfo info)
 {
     var nameNode = param.SelectSingleNode("name");
-    var typeNode = param.SelectSingleNode("type");
+    var typeNode = param.SelectSingleNode("type[not(@api='vulkansc')]");
     var beefType = PrimitiveBeefType.Void;
     if (TypeTranslation.TryGetValue(typeNode.InnerText, out var realType))
         beefType = realType;
@@ -1086,6 +1393,13 @@ static class Help
         return sb.WriteVkUpperAsBeef(str).ToString();
     }
 
+    public static string RemoveFromStart(this string str, string toRemove)
+    {
+        if (str.StartsWith(toRemove))
+            return str.Substring(toRemove.Length);
+        return str;
+    }
+
     public static string ClearPointerPInStartOfName(this string str)
     {
         for(int k = 0; k < str.Length; k++)
@@ -1126,4 +1440,7 @@ class Logger
 }
 
 record MemberInfo(string Name, BType BaseType, BType Type, bool Optional, string? DefaultValue);
-record ParamInfo(string Name, BType BaseType, BType Type, RefType ArrayRef, RefType RefType, bool IsOptional);
+record ParamInfo(string Name, BType BaseType, BType Type, RefType ArrayRef, RefType RefType, bool IsOptional)
+{
+    public string LengthParameterName;
+}

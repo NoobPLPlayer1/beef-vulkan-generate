@@ -32,7 +32,9 @@ namespace BeefConstruct
 
         public static BType String = new("String", null);
         public static BType StringView = new("StringView", null);
-        
+
+        public static BType Self = new("Self", null);
+
 
         static PrimitiveBeefType()
         {
@@ -55,9 +57,9 @@ namespace BeefConstruct
                 ["int16_t"] = Int16,
                 ["int8_t"] = Int8,
 
-                ["HWND"] = new("Windows.HWnd", null),
-                ["HINSTANCE"] = new("Windows.HInstance", null),
-                ["HANDLE"] = new("Windows.Handle", null),
+                ["HWND"] = new("uint64", null),
+                ["HINSTANCE"] = new("uint64", null),
+                ["HANDLE"] = new("uint64", null),
 
                 ["VkSampleMask"] = UInt32,
                 ["VkBool32"] = Bool32,
@@ -65,6 +67,9 @@ namespace BeefConstruct
                 ["VkFlags64"] = UInt64,
                 ["VkDeviceSize"] = UInt64,
                 ["VkDeviceAddress"] = UInt64,
+
+                ["PFN_vkVoidFunction"] = VoidPtr,
+                ["PFN_vkDebugUtilsMessengerCallbackEXT"] = VoidPtr,
             };
         }
     }

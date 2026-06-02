@@ -24,6 +24,7 @@ namespace BeefConstruct
     {
         public StringBuilder Write(StringBuilder sb) => sb.Indent().Write(LeftHandSide).Write(" = ").Write(RightHandSide).EndLine();
         public static DeclareLocal Uninitialized(IDeclaration Variable) => new(Variable, ConstValue.Uninitialized(Variable.Type));
+        public static DeclareLocal Zero(IDeclaration Variable) => new(Variable, ConstValue.Zero(Variable.Type));
     }
 
     public record Initilizer(BType Type) : IValue

@@ -129,10 +129,12 @@ namespace BeefConstruct
 
     public record Property(string Name, BType Type) : Attributable, IField, IValue
     {
-        public Access Access { get; init; } = Access.Public;
+        public Access Access { get; set; } = Access.Public;
         public bool IsStatic { get; set; } = false;
         public IScope Get { get; set; }
         public IScope Set { get; set; }
+        public bool GetMut = false;
+        public bool SetMut = true;
 
         public StringBuilder Write(StringBuilder sb) => sb.Write(Name);
 
@@ -140,9 +142,9 @@ namespace BeefConstruct
         {
             WriteAttributes(sb).Indent().Write(Access).Write(IsStatic ? "static " : "").Write(Type).Next().Write(Name).Open();
             if (Get is not null)
-                sb.Indent().Write("get ").Write(Get);
+                sb.Indent().Write("[System.Inline] get ").Write(GetMut ? " mut" : "").Write(Get);
             if (Set is not null)
-                sb.Indent().Write("set mut ").Write(Set);
+                sb.Indent().Write("[System.Inline] set ").Write(SetMut ? " mut" : "").Write(Set);
             return sb.Close();
         }
     }

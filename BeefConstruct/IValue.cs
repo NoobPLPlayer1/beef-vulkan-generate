@@ -22,5 +22,6 @@ namespace BeefConstruct
         public StringBuilder Write(StringBuilder sb) => sb.Write(Value);
 
         public static ConstValue Uninitialized(BType type) => new("?", type);
+        public static ConstValue Zero(BType type) => new("default", type);
     }
 }

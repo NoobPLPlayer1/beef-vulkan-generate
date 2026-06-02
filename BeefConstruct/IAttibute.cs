@@ -12,10 +12,12 @@ namespace BeefConstruct
         public static IAttibute LinkName(string linkName) => new Attrib("LinkName") { $"\"{linkName}\"" };
         public static IAttibute CallingConvention = new Attrib("CallingConvention") { ".Stdcall" };
         public static IAttibute AllowDuplicates = new Attrib("AllowDuplicates");
+        public static IAttibute Commutable = new Attrib("Commutable");
         public static IAttibute Union = new Attrib("Union");
         public static IAttibute CRepr = new Attrib("CRepr");
         public static IAttibute IgnoreErrors = new Attrib("IgnoreErrors");
         public static IAttibute NoShow = new Attrib("NoShow");
+        public static IAttibute Inline = new Attrib("Inline");
 
         public List<string> Values = new();
 

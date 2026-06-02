@@ -20,9 +20,10 @@ namespace BeefConstruct
 
     public record Scope : Attributable, ILogic, IScope
     {
+        public string Prescope = string.Empty;
         public List<ILogic> Lines = new();
 
-        public StringBuilder Write(StringBuilder sb) => sb.Write(Attributes).Open().Write(Lines).Close();
+        public StringBuilder Write(StringBuilder sb) => sb.Indent().Write(Prescope).Write(Attributes).Indent().Open().Write(Lines).Close();
 
         public Scope Declare(string name, BType type, out Variable Variable)
         {

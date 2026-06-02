@@ -133,12 +133,14 @@ namespace BeefConstruct
         Class,
     }
 
-    public record BType(string Name, IContext? Context) : IGenericArgument
+    public record BType(string Name, IContext? Context, string PreName = "") : IGenericArgument
     {
         public BType Underlying { get; init; }
         public BType BaseType => Underlying is null ? this : Underlying;
 
         public BType Ptr() => new("*", Context) { Underlying = this };
+        public BType Ref() => new("", Context, "ref ") { Underlying = this };
+        public BType Out() => new("", Context, "out ") { Underlying = this };
         public BType ConstArray(IValue value) => new($"[{value}]", Context) { Underlying = this };
         public BType ConstArray(int count) => new($"[{count}]", Context) { Underlying = this };
         public BType ConstArray(string str) => new($"[{str}]", Context) { Underlying = this };
@@ -155,6 +157,7 @@ namespace BeefConstruct
 
         public StringBuilder Write(StringBuilder sb)
         {
+            sb.Append(PreName);
             if (Underlying is not null)
                 Underlying.Write(sb);
             else if (Context is not null)
