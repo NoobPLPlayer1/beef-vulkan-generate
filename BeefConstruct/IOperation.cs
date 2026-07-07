@@ -10,7 +10,8 @@ namespace BeefConstruct
     }
     public record Assign(IValue LeftHandSide, IValue RightHandSide) : ILogic
     {
-        public StringBuilder Write(StringBuilder sb) => sb.Indent().Write(LeftHandSide).Write(" = ").Write(RightHandSide).EndLine();
+        public string AssignmentOperator = "=";
+        public StringBuilder Write(StringBuilder sb) => sb.Indent().Write(LeftHandSide).Append(' ').Write(AssignmentOperator).Append(' ').Write(RightHandSide).EndLine();
     }
     public record Preprocessor(string Line) : ILogic
     {

@@ -67,7 +67,7 @@ namespace BeefConstruct
     {
         public string Name { get; }
         public IContext Context { get; }
-        public BType BaseType { get; set; } = null;
+        public BType? BaseType { get; set; } = null;
         public Access Access { get; set; } = Access.Default;
         public DataType Type { get; set; } = DataType.Struct;
         public bool IsStatic { get; set; } = false;

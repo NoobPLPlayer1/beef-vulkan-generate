@@ -5,6 +5,10 @@ using System.Reflection.Metadata;
 using System.Xml;
 using System.Xml.Linq;
 using static Help;
+using static System.Net.Mime.MediaTypeNames;
+using static ProgramData;
+using System.Runtime.Intrinsics.Arm;
+using System.Collections.Generic;
 
 Logger totalTimeLogger = new();
 Logger logger = new();
@@ -47,27 +51,54 @@ DataDefinition ConstantsClass = new("Constants", Namespace)
     IsStatic = true,
     Type = DataType.Class,
 };
+
+var convertFromString = new StaticFunction("operator Self", PrimitiveBeefType.Implicit);
+convertFromString.Parameters.Add(new Variable("str",PrimitiveBeefType.String));
+convertFromString.CodeScope = new ImmediateReturn(new ConstValue("Self() { string = str }", PrimitiveBeefType.Self));
 DataDefinition InstanceExtensionsClass = new("InstanceExtension", Namespace)
 {
-    IsStatic = true,
-    Type = DataType.Class,
+    Type = DataType.Struct,
 };
+InstanceExtensionsClass.Fields.Add(new Field("string", PrimitiveBeefType.Char8.Ptr()));
+InstanceExtensionsClass.Fields.Add(convertFromString);
+DataDefinition InstanceLayerClass = new("InstanceLayers", Namespace)
+{
+    Type = DataType.Struct,
+};
+InstanceLayerClass.Fields.Add(new Field("string", PrimitiveBeefType.Char8.Ptr()));
+InstanceLayerClass.Fields.Add(convertFromString);
 DataDefinition DeviceExtensionsClass = new("DeviceExtension", Namespace)
+{
+    Type = DataType.Struct,
+};
+DeviceExtensionsClass.Fields.Add(new Field("string", PrimitiveBeefType.Char8.Ptr()));
+DeviceExtensionsClass.Fields.Add(convertFromString);
+DataDefinition EvaluationClass = new("Evaluation", Namespace)
 {
     IsStatic = true,
     Type = DataType.Class,
 };
+CaseEnumGroup vulkanVersions = new("EvaluationVulkanVersion", PrimitiveBeefType.UInt32, Namespace);
+
 StaticBlock VulkanDefinitionBlock = new(Namespace);
 Namespace.Definitions.Add(ConstantsClass);
 Namespace.Definitions.Add(InstanceExtensionsClass);
+Namespace.Definitions.Add(InstanceLayerClass);
 Namespace.Definitions.Add(DeviceExtensionsClass);
 Namespace.Definitions.Add(VulkanDefinitionBlock);
+Namespace.Definitions.Add(vulkanVersions);
+Namespace.Definitions.Add(EvaluationClass);
 Dictionary<string, BType> TypeTranslation = new(PrimitiveBeefType.Translation);
 List<(XmlNode Node, DataDefinition TypeDef, BType Type)> DataTypes = new();
 Dictionary<BType, DataDefinition> Handles = new();
 Dictionary<string, BType> aliasType = new();
 Dictionary<string, Field> extensionFunctionPointers = new();
 Dictionary<string, List<DataDefinition>> structExtends = new();
+Dictionary<DataDefinition, DataDefinition> extensionStruct = new();
+Dictionary<string, VersionExpression> versionInfo = new();
+Dictionary<string, Field> versionDepField = new();
+Dictionary<string, Field> versionDepField2 = new();
+int maxExtensionNumber = 0;
 
 var tags = document.SelectSingleNode("/registry/tags");
 var constants = document.SelectSingleNode("/registry/enums[@name='API Constants']");
@@ -184,6 +215,110 @@ foreach (XmlNode node in enumGroups)
 };
 logger.Timestamp("Enums done.");
 
+foreach (XmlNode extension in extensions)
+{
+    var number = int.Parse(extension.Attributes["number"].Value);
+    ExtensionNumber[extension.Attributes["name"].Value] = number;
+    ExtensionName[number] = extension.Attributes["name"].Value;
+    maxExtensionNumber = Math.Max(number, maxExtensionNumber);
+}
+
+foreach (XmlNode extension in extensions)
+{
+    var requireNodes = extension.SelectNodes("require[not(@api='vulkansc')]");
+    var extName = extension.Attributes["name"].Value;
+    var extDepends = extension.Attributes["depends"]?.Value;
+
+    foreach (XmlNode reqNode in requireNodes)
+    {
+        var itemDepends = reqNode.Attributes["depends"]?.Value;
+
+        foreach (XmlNode node in reqNode)
+        {
+            if (node.Attributes["name"]?.Value is string str)
+            {
+                if(versionInfo.TryGetValue(str, out var value))
+                {
+                    var addItem = itemDepends is null ? "" : $"({itemDepends})+";
+                    var addExt = extDepends is null ? "" : $"({extDepends})+";
+
+                    value.AddOption("1,0",$"{addItem}{addExt}{extName}");
+                }
+                else
+                {
+                    var addItem = itemDepends is null ? "" : $"({itemDepends})+";
+                    var addExt = extDepends is null ? "" : $"({extDepends})+";
+
+                    VersionExpression newVersion = new();
+                    newVersion.AddOption("1,0", $"{addItem}{addExt}{extName}");
+                    versionInfo[str] = newVersion;
+                }
+            }
+        }
+    }
+}
+
+foreach (XmlNode feature in features)
+{
+    var requireNodes = feature.SelectNodes("require[not(@api='vulkansc')]");
+    // Way to complex version system don't care...
+    var versionNumber = feature.Attributes["number"].Value; 
+    var versionString = "VULKAN_VERSION_" + versionNumber.Replace('.', '_');
+
+    foreach (XmlNode reqNode in requireNodes)
+    {
+        foreach (XmlNode node in reqNode)
+        {
+            if (node.Attributes["name"]?.Value is string str)
+            {
+                var depends = reqNode.Attributes["depends"]?.Value?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+
+                if(versionInfo.TryGetValue(str, out var value))
+                {
+                    value.AddOption("1,0", versionString);
+                    versionInfo[str] = value;
+                }
+                else
+                {
+                    VersionExpression newVersion = new();
+                    newVersion.AddOption("1,0", versionString);
+                    versionInfo[str] = newVersion;
+                }
+            }
+        }
+    }
+}
+
+foreach(var version in versionInfo)
+{
+    StringBuilder name = new();
+    foreach(var d in version.Value.Dependencies)
+    {
+        var extNames = "Version" + d.VulkanVersion.Replace(",", "").Replace(" ", "") + "Dependency" + string.Join("_", d.Extensions.Select(n => n.ToString()));
+        name.Append(extNames);
+        Field depField = new(extNames, PrimitiveBeefType.UInt32.ConstArray(d.Extensions.Length))
+        {
+            Access = Access.Private,
+            IsStatic = true,
+            InitialValue = new ConstValue($"uint32[?]({string.Join(", ", d.Extensions.Select(n => n.ToString()))})", PrimitiveBeefType.UInt32.ConstArray(d.Extensions.Length))
+        };
+        if(versionDepField.TryAdd(extNames, depField))
+            VulkanDefinitionBlock.Lines.Add(depField);
+    }
+
+    Field dep2Field = new("Req" + name.ToString(), PrimitiveBeefType.RequiredDependency.ConstArray(version.Value.Dependencies.Count))
+    {
+        Access = Access.Private,
+        IsStatic = true,
+        InitialValue = new ConstValue($".({string.Join(", ", version.Value.Dependencies.OrderByDescending(o => o.VulkanVersion).ThenBy(o => o.Extensions.Length).Select(d => $".() {{ MinVersion = .({d.VulkanVersion},), Extensions = {"Version" + d.VulkanVersion.Replace(",", "").Replace(" ", "") + "Dependency" + string.Join("_", d.Extensions.Select(n => n.ToString()))} }}"))})", PrimitiveBeefType.RequiredDependency.ConstArray(version.Value.Dependencies.Count))
+    };
+
+    if (versionDepField2.TryAdd(dep2Field.Name, dep2Field))
+        VulkanDefinitionBlock.Lines.Add(dep2Field);
+}
+
+logger.Timestamp("Version tracking done.");
+
 foreach (XmlNode child in extensions)
 {
     var extType = child.Attributes["type"].Value;
@@ -209,9 +344,76 @@ foreach (XmlNode child in extensions)
 
     var ExtensionsClass = extType == "device" ? DeviceExtensionsClass : extType == "instance" ? InstanceExtensionsClass : ConstantsClass; 
 
-    ExtensionsClass.Fields.Add(new ConstField(name, new(nameValue, PrimitiveBeefType.String)));
+    ExtensionsClass.Fields.Add(new Property(name, PrimitiveBeefType.Self) { Get = new ImmediateReturn(new ConstValue(nameValue, PrimitiveBeefType.Self)), IsStatic = true });
     ExtensionsClass.Fields.Add(new ConstField(name + "Version", new(version.ToString(), PrimitiveBeefType.UInt32)));
 }
+
+StringBuilder extensionVersionsNumberedName = new();
+var extensionVersionsNumberedKeys = ExtensionNumber.Keys.ToArray();
+for (int k = 0; k < maxExtensionNumber; k++)
+{
+    extensionVersionsNumberedName.Append('"');
+    if (ExtensionName.TryGetValue(k, out var vkName))
+    {
+        var name = vkName;
+        var author = name.Split('_')[1];
+
+        var nameBegin = "VK_".Length + author.Length + "_".Length;
+        var nameLength = name.Length - nameBegin;
+        name = name.Substring(nameBegin, nameLength);
+        name = VkUpperToBeefTranslation(name) + author.ToUpper();
+
+        if (char.IsNumber(name[0]))
+            name = "_" + name;
+
+        if (InstanceExtensionsClass.Fields.Any(f => f.Name == name))
+            extensionVersionsNumberedName.Append(vkName);
+    }
+    extensionVersionsNumberedName.Append('"');
+    extensionVersionsNumberedName.Append(',');
+}
+
+Field extensionVersionsNumbered = new("InstanceExtensionFromNumber", PrimitiveBeefType.Char8.Ptr().ConstArray(maxExtensionNumber))
+{
+    IsStatic = true,
+    InitialValue = new ConstValue($".({extensionVersionsNumberedName.ToString()})", PrimitiveBeefType.Char8.Ptr().ConstArray(maxExtensionNumber)),
+    Access = Access.Private,
+};
+EvaluationClass.Fields.Add(extensionVersionsNumbered);
+
+extensionVersionsNumberedName.Clear();
+for (int k = 0; k < maxExtensionNumber; k++)
+{
+    extensionVersionsNumberedName.Append('"');
+
+    if (ExtensionName.TryGetValue(k, out var vkName))
+    {
+        var name = vkName;
+        var author = name.Split('_')[1];
+
+        var nameBegin = "VK_".Length + author.Length + "_".Length;
+        var nameLength = name.Length - nameBegin;
+        name = name.Substring(nameBegin, nameLength);
+        name = VkUpperToBeefTranslation(name) + author.ToUpper();
+
+        if (char.IsNumber(name[0]))
+            name = "_" + name;
+
+        if (DeviceExtensionsClass.Fields.Any(f => f.Name == name))
+            extensionVersionsNumberedName.Append(vkName);
+    }
+    extensionVersionsNumberedName.Append('"');
+    extensionVersionsNumberedName.Append(',');
+}
+
+extensionVersionsNumbered = new("DeviceExtensionFromNumber", PrimitiveBeefType.Char8.Ptr().ConstArray(maxExtensionNumber))
+{
+    IsStatic = true,
+    InitialValue = new ConstValue($".({extensionVersionsNumberedName.ToString()})", PrimitiveBeefType.Char8.Ptr().ConstArray(maxExtensionNumber)),
+    Access = Access.Private,
+};
+EvaluationClass.Fields.Add(extensionVersionsNumbered);
+
 
 foreach (XmlNode node in constValues)
 {
@@ -330,7 +532,11 @@ foreach (var (node, dataType, type) in DataTypes)
 logger.Timestamp("Data types done.");
 
 MemberFunction optimizeDevice = new("OptimizeDeviceFunctions", PrimitiveBeefType.Void);
+optimizeDevice.CodeScope.AddLogic(new CustomLogic("if(Evaluation.EvaluationMode) return"));
 MemberFunction mapFunctions = new("MapInstanceFunctions", PrimitiveBeefType.Void);
+mapFunctions.CodeScope.AddLogic(new CustomLogic("if(Evaluation.EvaluationMode) return"));
+StaticFunction mapEvaluationFunctions = new("MapEvaluationFunctions", PrimitiveBeefType.Void);
+EvaluationClass.Fields.Add(mapEvaluationFunctions);
 deviceHandel.Fields.Add(optimizeDevice);
 instanceHandel.Fields.Add(mapFunctions);
 
@@ -398,7 +604,56 @@ foreach (XmlNode node in commands)
             }
             mapFunctions.CodeScope.AddLogic(new CustomLogic($"{functionField.Name} = (.)GetInstanceProcAddr(\"{functionName}\", this)"));
 
+            mapEvaluationFunctions.CodeScope.AddLogic(new CustomLogic($"{functionField.Name} = => {functionName}Evaluation"));
+            Field evaluationReturnValue = null;
+            if (function.ReturnType != PrimitiveBeefType.Void)
+                evaluationReturnValue = new(VkLowerToBeefTranslation(functionName) + "EvaluationReturn", function.ReturnType) { InitialValue = new ConstValue("default", function.ReturnType), IsStatic = true };
+            StaticFunction evaluationFunction = new(functionName + "Evaluation", function.ReturnType);
+            evaluationFunction.Parameters.AddRange(function.Parameters);
+            if(versionInfo.TryGetValue(functionName, out var version))
+            {
+                //if(version.BaseVulkanMinVersion is not null && (version?.ExtensionNames ?? []).Count == 0)
+                if(version.Dependencies.Count > 0)
+                    evaluationFunction.CodeScope.AddLogic(new CustomLogic($"Requires(Req{string.Join("", version.Dependencies.Select(d => "Version" + d.VulkanVersion.Replace(",", "").Replace(" ", "") + "Dependency" + string.Join("_", d.Extensions.Select(n => n.ToString()))))})"));
+                //else
+                //{
+                //    foreach (var ext in version.ExtensionNames)
+                //    {
+                //        evaluationFunction.CodeScope.AddLogic(new CustomLogic($"RequiresExtension(.{version.BaseVulkanMinVersion ?? "null"}, .{version.ExtensionVulkanMinVersion ?? "null"}, \"{ext}\")"));
+                //    }
+                //}
+            }
+            foreach(var outParameter in evaluationFunction.Parameters.Select(p => p as RefArgument).Where(p => p is not null && p.RefrenceValue == RefType.Out))
+            {
+                if(outParameter.Type.Name.StartsWith('[') && outParameter.Type.Name.EndsWith(']'))
+                {
+                }
+                else if(Handles.TryGetValue(outParameter.Type, out var handle))
+                {
+                    evaluationFunction.CodeScope.AddLogic(new Assign(outParameter, new ConstValue("(.)uint64.MaxValue", outParameter.Type)));
+                }
+                else
+                {
+                    evaluationFunction.CodeScope.AddLogic(new Assign(outParameter, new ConstValue("default", outParameter.Type)));
+                }
+            }
 
+            var countCalledField = new Field(VkLowerToBeefTranslation(functionName) + "CallCount", PrimitiveBeefType.UInt32)
+            {
+                IsStatic = true,
+            };
+            evaluationFunction.CodeScope.AddLogic(new Assign(countCalledField, new ConstValue("1", PrimitiveBeefType.UInt32)) { AssignmentOperator = "+=" });
+            EvaluationClass.Fields.Add(countCalledField);
+
+            if (evaluationReturnValue is not null)
+                evaluationFunction.CodeScope.AddLogic(new Return(evaluationReturnValue));
+            //StaticFunctionCall evaluationCall = new StaticFunctionCall(null, evaluationFunction);
+            //evaluationCall.PassGenericRange(functionDefinition.GenericArguments);
+            //evaluationCall.PassArgumentRange(functionDefinition.Parameters);
+            //mapEvaluationFunctions.CodeScope.AddLogic(new Assign(functionField, evaluationCall));
+            if(evaluationReturnValue is not null)
+                EvaluationClass.Fields.Add(evaluationReturnValue);
+            EvaluationClass.Fields.Add(evaluationFunction);
         }
         else
         {
@@ -420,7 +675,6 @@ foreach (XmlNode node in commands)
         staticFunctionCall.PassGenericRange(function.GenericArguments);
         staticFunctionCall.PassArgumentRange(function.Parameters);
 
-        if (returnType == "VkResult")
         {
             var staticFunction = new StaticFunction(functionName, TypeTranslation[returnType])
             {
@@ -430,21 +684,48 @@ foreach (XmlNode node in commands)
                 {
                     Variable variable = new("result", TypeTranslation[returnType]);
 
-                    scope.Add(new Preprocessor("#if DEBUG_VULKAN_RESULT"));
-                    scope.Add(new DeclareLocal(variable, staticFunctionCall));
-                    scope.Add(new CustomLogic($"Console.ForegroundColor = .Gray"));
-                    scope.Add(new CustomLogic($"Console.Write(\"{functionName}: \")"));
-                    scope.Add(new CustomLogic($"if(result < 0) Console.ForegroundColor = .DarkRed"));
-                    scope.Add(new CustomLogic($"else if(result > 0) Console.ForegroundColor = .DarkYellow"));
-                    scope.Add(new CustomLogic($"else Console.ForegroundColor = .DarkGreen"));
-                    scope.Add(new CustomLogic($"Console.WriteLine(Enum.EnumToString(typeof(Vulkan.Result), ..scope .(), (.)result))"));
-                    scope.Add(new CustomLogic($"Console.ForegroundColor = .Gray"));
-                    scope.Add(new Return(variable));
-                    scope.Add(new Preprocessor("#else"));
-                    scope.Add(new Return(staticFunctionCall));
+                    scope.Add(new Preprocessor("#if DEBUG_VULKAN_PRINT_HANDLES"));
+                    foreach (var handle in function.Parameters.Where(t => Handles.ContainsKey(t.Type) && string.IsNullOrWhiteSpace(t.Type.PreName) 
+                        && (t is not RefArgument refArg || refArg.RefrenceValue == RefType.None)))
+                    {
+                        if (handle.Type.Name == "*")
+                            scope.Add(new CustomLogic($"Console.WriteLine(scope $\"{functionName}: {handle.Name} = 0x{{(uint64)*{handle.Name}:x}}\")"));
+                        else
+                            scope.Add(new CustomLogic($"Console.WriteLine(scope $\"{functionName}: {handle.Name} = 0x{{(uint64){handle.Name}:x}}\")"));
+                        //if(handle.Type.Name == "*")
+                        //    scope.Add(new CustomLogic($"Console.WriteLine((uint64)*{handle.Name})"));
+                        //else
+                        //    scope.Add(new CustomLogic($"Console.WriteLine((uint64){handle.Name})"));
+                    }
                     scope.Add(new Preprocessor("#endif"));
-                }),
+                    if (returnType == "VkResult")
+                    {
+                        scope.Add(new Preprocessor("#if DEBUG_VULKAN_RESULT"));
+                        scope.Add(new DeclareLocal(variable, staticFunctionCall));
+                        scope.Add(new CustomLogic($"Console.ForegroundColor = .Gray"));
+                        scope.Add(new CustomLogic($"Console.Write(\"{functionName}: \")"));
+                        scope.Add(new CustomLogic($"if(result < 0) Console.ForegroundColor = .DarkRed"));
+                        scope.Add(new CustomLogic($"else if(result > 0) Console.ForegroundColor = .DarkYellow"));
+                        scope.Add(new CustomLogic($"else Console.ForegroundColor = .DarkGreen"));
+                        scope.Add(new CustomLogic($"Console.WriteLine(Enum.EnumToString(typeof(Vulkan.Result), ..scope .(), (.)result))"));
+                        scope.Add(new CustomLogic($"Console.ForegroundColor = .Gray"));
+                        scope.Add(new Return(variable));
+                        scope.Add(new Preprocessor("#else"));
+                        scope.Add(new Return(staticFunctionCall));
+                        scope.Add(new Preprocessor("#endif"));
+                    }
+                    else if(returnType == "void")
+                    {
+                        scope.Add(staticFunctionCall);
+                    }
+                    else
+                    {
+                        scope.Add(new Return(staticFunctionCall));
+                    }
+                })
+
             };
+
             staticFunction.Add(Attrib.NoShow);
             VulkanDefinitionBlock.Lines.Add(staticFunction);
 
@@ -452,7 +733,6 @@ foreach (XmlNode node in commands)
             function.Access = Access.Private;
 
             function = staticFunction;
-            
         }
 
         string funcName = VkLowerToBeefTranslation(functionName);
@@ -506,7 +786,9 @@ foreach (XmlNode node in commands)
                 var arrayParam = onlyGroup.Select(g => function.Parameters.First(p => p.Name == ParamTranslation(g.Name))).ToArray();
                 var restParam = function.Parameters.Where(p => p != countParam && !arrayParam.Contains(p)).ToArray();
 
-                Variable firstArray = new(arrayParam.First().Name, arrayParam.First().Type.Underlying.Array());
+                var firstUnderlyingType = arrayParam.First().Type.Underlying.Name == "void" ? PrimitiveBeefType.UInt8 : arrayParam.First().Type.Underlying;
+
+                Variable firstArray = new(arrayParam.First().Name, firstUnderlyingType.Array());
                 Variable local = new(countParam.Name, countParam.Type.Underlying);
                 StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
                 {
@@ -556,7 +838,8 @@ foreach (XmlNode node in commands)
                 staticFunction.CodeScope.AddLogic(new DeclareLocal(firstArray, new AllocateArray("scope:mixin", local)));
                 foreach (var array in arrayParam.Skip(1))
                 {
-                    Variable outParameter = new(array.Name, array.Type.Underlying.Array().Out());
+                    var underlyingType = array.Type.Underlying == PrimitiveBeefType.Void ? PrimitiveBeefType.UInt8 : array.Type.Underlying;
+                    Variable outParameter = new(array.Name, underlyingType.Array().Out());
                     staticFunction.Parameters.Add(outParameter);
                     staticFunction.CodeScope.AddLogic(new Assign(outParameter, new AllocateArray("scope:mixin", local)));
                 }
@@ -666,7 +949,8 @@ foreach (XmlNode node in commands)
                         var arrayParam = onlyGroup.Select(g => function.Parameters.First(p => p.Name == ParamTranslation(g.Name))).ToArray();
                         var restParam = function.Parameters.Skip(1).Where(p => p != countParam && !arrayParam.Contains(p)).ToArray();
 
-                        Variable firstArray = new(arrayParam.First().Name, arrayParam.First().Type.Underlying.Array());
+                        var firstUnderlyingType = arrayParam.First().Type.Underlying.Name == "void" ? PrimitiveBeefType.UInt8 : arrayParam.First().Type.Underlying;
+                        Variable firstArray = new(arrayParam.First().Name, firstUnderlyingType.Array());
                         Variable local = new(countParam.Name, countParam.Type.Underlying);
                         StaticFunctionCall getArrayLengthInvoktion = new(Namespace, function)
                         {
@@ -725,7 +1009,8 @@ foreach (XmlNode node in commands)
                         memberFunction.CodeScope.AddLogic(new DeclareLocal(firstArray, new AllocateArray("scope:mixin", local)));
                         foreach (var array in arrayParam.Skip(1))
                         {
-                            Variable outParameter = new(array.Name, array.Type.Underlying.Array().Out());
+                            var underlyingType = array.Type.Underlying.Name == "void" ? PrimitiveBeefType.UInt8 : array.Type.Underlying;
+                            Variable outParameter = new(array.Name, underlyingType.Array().Out());
                             memberFunction.Parameters.Add(outParameter);
                             memberFunction.CodeScope.AddLogic(new Assign(outParameter, new AllocateArray("scope:mixin", local)));
                         }
@@ -966,7 +1251,34 @@ void InitializeDataType(XmlNode node, DataDefinition dataType, BType beefType)
         HandleField(member, out memberInfos[memberIndex]);
         memberNameToIndex[memberInfos[memberIndex].Name] = memberIndex;
 
-        var mem = members[memberIndex] = new Field(FieldNameTranslation(memberInfos[memberIndex].Name), memberInfos[memberIndex].Type);
+        Field mem;
+        if (memberInfos[memberIndex].Name == "pNext")
+        {
+            var extDataType = new DataDefinition("Extension", dataType);
+            extDataType.Fields.Add(new Field("PNext", PrimitiveBeefType.VoidPtr));
+            extDataType.Access = Access.Public;
+            extensionStruct.Add(dataType, extDataType);
+            dataType.Definitions.Add(extDataType);
+            mem = new Field("Extension", extDataType.GetBeefType());
+        }
+        else if (memberInfos[memberIndex].Name == "ppEnabledExtensionNames" && dataType.Name == "InstanceCreateInfo")
+        {
+            mem = new Field(FieldNameTranslation(memberInfos[memberIndex].Name), InstanceExtensionsClass.GetBeefType().Ptr());
+        }
+        else if (memberInfos[memberIndex].Name == "ppEnabledExtensionNames" && dataType.Name == "DeviceCreateInfo")
+        {
+            mem = new Field(FieldNameTranslation(memberInfos[memberIndex].Name), DeviceExtensionsClass.GetBeefType().Ptr());
+        }
+        else if (memberInfos[memberIndex].Name == "ppEnabledLayerNames" && dataType.Name == "InstanceCreateInfo")
+        {
+            mem = new Field(FieldNameTranslation(memberInfos[memberIndex].Name), InstanceLayerClass.GetBeefType().Ptr());
+        }
+        else
+        {
+            mem = new Field(FieldNameTranslation(memberInfos[memberIndex].Name), memberInfos[memberIndex].Type);
+        }
+        members[memberIndex] = mem;
+
         dataType.Fields.Add(mem);
         if (memberInfos[memberIndex].DefaultValue is not null)
             members[memberIndex].InitialValue = new ConstValue("." + memberInfos[memberIndex].DefaultValue, memberInfos[memberIndex].Type);
@@ -1140,6 +1452,7 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
 {
     if (structExtends.TryGetValue(node.Attributes["name"]?.Value, out var extendedList))
     {
+        DataDefinition extensionType = extensionStruct[dataType];
         foreach (var extendedType in extendedList)
         {
 
@@ -1148,10 +1461,11 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
                 extName = extendedType.Name;
             extName = char.IsNumber(extName[0]) ? "_" + extName : extName;
             Property extensionFieldPtr = new("Extension" + extName, extendedType.GetBeefType().Ptr());
+            extensionFieldPtr.Access = Access.Private;
             var structType = extendedType.Fields.Select(f => f as Field).First(f => f is not null && f.Name == "SType");
             extensionFieldPtr.Set = new Scope()
             {
-                new CustomLogic("value.PNext = PNext"),
+                new CustomLogic("value.Extension.PNext = PNext"),
                 new CustomLogic("PNext = value"),
             };
 
@@ -1166,15 +1480,15 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
                         Lines = new()
                         {
                             new CustomLogic($"if(next.SType == {sTypeValue.Value}) return (.)next"),
-                            new CustomLogic($"next = ({extensionFieldPtr.Type})next.PNext")
+                            new CustomLogic($"next = ({extensionFieldPtr.Type})next.Extension.PNext")
                         }
                     },
                     new CustomLogic("return next"),
                 };
             }
-            dataType.Fields.Add(extensionFieldPtr);
+            extensionType.Fields.Add(extensionFieldPtr);
 
-            if(!extendedType.Fields.Any(f => f.Name == "SType" && f is Field field && field.InitialValue is null))
+            if (!extendedType.Fields.Any(f => f.Name == "SType" && f is Field field && field.InitialValue is null))
             {
                 var validExtendedMemberFields = extendedType.Fields.Where(f => f.Name != "SType" && f.Name != "PNext" && f is Field);
                 if (validExtendedMemberFields.Count() == 1)
@@ -1186,7 +1500,7 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
                     //if (field.Type == PrimitiveBeefType.Bool32 && !fieldName.Contains("Enable"))
                     //    fieldName = "Enable" + fieldName;
 
-                    if (dataType.Fields.Any(f => f.Name == fieldName))
+                    if (extensionType.Fields.Any(f => f.Name == fieldName))
                         fieldName = extName;
                     Property extensionFieldSingle = new(fieldName, field.Type);
                     extensionFieldSingle.Set = new Scope()
@@ -1194,7 +1508,7 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
                     new CustomLogic($"var ptr = VulkanParameterAllocator.TempAlloc({extendedType.GetBeefType()}.Create({field.Name}: value))"),
                     new CustomLogic($"Extension{extName} = ptr"),
                 };
-                    dataType.Fields.Add(extensionFieldSingle);
+                    extensionType.Fields.Add(extensionFieldSingle);
                 }
                 else
                 {
@@ -1217,17 +1531,17 @@ void AddExtensions(XmlNode node, DataDefinition dataType, BType beefType)
                             Lines = new()
                             {
                                 new CustomLogic($"if(next.SType == {sTypeValue2.Value}) return ref *(.)next"),
-                                new CustomLogic($"next = ({extensionFieldPtr.Type})next.PNext")
+                                new CustomLogic($"next = ({extensionFieldPtr.Type})next.Extension.PNext")
                             }
                         },
                         new CustomLogic($"next = VulkanParameterAllocator.TempAlloc(default({extendedType.GetBeefType()}))"),
                         new CustomLogic($"next.SType = {(structType.InitialValue as ConstValue).Value}"),
-                        new CustomLogic($"next.PNext = PNext"),
+                        new CustomLogic($"next.Extension.PNext = PNext"),
                         new CustomLogic($"PNext = next"),
                         new CustomLogic($"return ref *next"),
                     };
                     }
-                    dataType.Fields.Add(extensionField);
+                    extensionType.Fields.Add(extensionField);
                 }
             }
         }
@@ -1425,6 +1739,12 @@ static class Help
     }
 }
 
+class ProgramData
+{
+    public static Dictionary<string, int> ExtensionNumber = new(); 
+    public static Dictionary<int, string> ExtensionName = new(); 
+}
+
 class Logger
 {
     public Stopwatch Stopwatch = new();
@@ -1443,4 +1763,80 @@ record MemberInfo(string Name, BType BaseType, BType Type, bool Optional, string
 record ParamInfo(string Name, BType BaseType, BType Type, RefType ArrayRef, RefType RefType, bool IsOptional)
 {
     public string LengthParameterName;
+}
+
+public record VersionExpression
+{
+    public List<(string VulkanVersion, int[] Extensions)> Dependencies = new();
+
+    public void AddOption(string vulkanVersion, string expression)
+    {
+        var enumerator = expression.GetEnumerator();
+        var variants = Parse(enumerator);
+        foreach(var variant in variants)
+        {
+            Dependencies.Add((variant.SingleOrDefault(v => v.StartsWith("VK_API_VERSION_")) is string inlineVersion ? inlineVersion["VK_API_VERSION_".Length..].Replace('_', ',') : vulkanVersion, variant.Where(v => ExtensionNumber.ContainsKey(v)).Select(s => ExtensionNumber[s]).ToArray()));
+        }
+    }
+
+    List<List<string>> Parse(IEnumerator<char> expression)
+    {
+        List<List<string>> options = new();
+        List<List<string>> currentUsage = new();
+        currentUsage.Add(new());
+        StringBuilder sb = new();
+        while(expression.MoveNext())
+        {
+            var c = expression.Current;
+
+            if(c == '+')
+            {
+                foreach(var usage in currentUsage)
+                    usage.Add(sb.ToString());
+                sb.Clear();
+            }
+            else if(c == ' ')
+            {
+            }
+            else if(c == ',')
+            {
+                foreach (var usage in currentUsage)
+                    usage.Add(sb.ToString());
+                options.AddRange(currentUsage);
+                currentUsage = new();
+                sb.Clear();
+            }
+            else if(c == '(')
+            {
+                List<List<string>> newUsage = [];
+                List<List<string>> oldUsage = currentUsage;
+                foreach(var oldUsageList in oldUsage)
+                {
+                    foreach(var newUsageList in Parse(expression))
+                    {
+                        newUsage.Add([..oldUsageList, ..newUsageList]);
+                    }
+                }
+                currentUsage = newUsage;
+            }
+            else if(c == ')')
+            {
+                break;
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+        foreach (var usage in currentUsage)
+            usage.Add(sb.ToString());
+        options.AddRange(currentUsage);
+        return options;
+    }
+
+    enum State
+    {
+        Eval,
+        Ext,
+    }
 }

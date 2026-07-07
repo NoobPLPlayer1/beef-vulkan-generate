@@ -39,11 +39,10 @@ namespace BeefConstruct
         StringBuilder IParameter.Write(StringBuilder sb) => sb.Write((IDeclaration)this);
     }
 
-    public interface IParameter
+    public interface IParameter : IValue
     {
         string Name { get; }
-        BType Type { get; }
-        StringBuilder Write(StringBuilder sb);
+        new StringBuilder Write(StringBuilder sb);
     }
 
     public record OptionalArgument : Variable, IParameter

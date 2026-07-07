@@ -34,6 +34,7 @@ namespace BeefConstruct
         public static BType StringView = new("StringView", null);
 
         public static BType Self = new("Self", null);
+        public static BType RequiredDependency = new("RequiredDependency", null);
 
 
         static PrimitiveBeefType()
